@@ -129,7 +129,7 @@ def authenticate(username: str, password: str) -> Optional[dict]:
 
 def _sign(payload_b64: str) -> str:
     return hmac.new(
-        str(getattr(config, 'AUTH_SECRET_KEY', 'change-this-local-session-secret')).encode('utf-8'),
+        config.AUTH_SECRET_KEY.encode('utf-8'),
         payload_b64.encode('utf-8'),
         hashlib.sha256,
     ).hexdigest()
@@ -156,14 +156,12 @@ def verify_session_token(token: str) -> Optional[dict]:
     padded = payload_b64 + '=' * (-len(payload_b64) % 4)
     try:
         payload = json.loads(base64.urlsafe_b64decode(padded.encode('ascii')).decode('utf-8'))
+        if not isinstance(payload, dict) or int(payload.get('exp') or 0) <= int(time.time()):
+            return None
     except Exception:
         return None
-    if int(payload.get('exp') or 0) < int(time.time()):
-        return None
-    role = payload.get('role', 'lite')
-    return {
-        'username': payload.get('username'),
-        'display_name': payload.get('display_name') or payload.get('username'),
-        'role': role,
-        'permissions': role_permissions(role),
-    }
+    # Account removal and role changes must also apply to existing sessions.
+    for item in _configured_auth_users():
+        if item.get('username') == payload.get('username'):
+            return public_user(item)
+    return None

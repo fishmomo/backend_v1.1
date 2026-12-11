@@ -152,6 +152,8 @@ BACKEND_AUTH_USERS_FILE=/opt/yujie/python_project/auth_users.json
 
 `auth_users.json` 已加入 `.gitignore`，部署脚本更新时也会保留 `.env`，避免现场账号配置被源码包覆盖。
 
+生产部署应在 `.env` 中设置私有的 `BACKEND_AUTH_SECRET_KEY`，可用 `python -c "import secrets; print(secrets.token_hex(32))"` 生成。未配置或仍为旧示例值时，服务使用进程随机密钥，程序重启后旧 cookie 失效；多个 worker 必须配置同一个私有密钥。修改外部账号文件后需重启服务加载，已删除账号的会话将被拒绝，角色以加载后的配置为准。
+
 ## 模拟数据
 
 运行模拟器：
@@ -328,7 +330,10 @@ logs/
 
 ```bash
 python smoke_test.py
+python -B -m unittest -v test_regressions
 ```
+
+回归测试使用临时合成数据，验证 MWR 跨轮询补齐、SCDP 迟到回填和会话安全；HTTP 测试另需安装 `httpx`。测试不会读取现场业务文件。
 
 运行后检查：
 

@@ -254,6 +254,7 @@ def parse_mwr_line(line: str, column_map: Dict[str, int], pending: Dict) -> Opti
         })
 
         group[profile_type] = profile
+        group['_dirty'] = True
 
         if all(k in group for k in ('11', '12', '13', '14')):
             record = _build_mwr_record_from_group(group)
@@ -268,8 +269,11 @@ def parse_mwr_line(line: str, column_map: Dict[str, int], pending: Dict) -> Opti
 def flush_stale_mwr_pending(store) -> List[MwrRecord]:
     records = []
     for dt in sorted(list(store.mwr_pending.keys())):
-        group = store.mwr_pending.pop(dt)
-        records.append(_build_mwr_record_from_group(group))
+        group = store.mwr_pending[dt]
+        if group.get('_dirty'):
+            records.append(_build_mwr_record_from_group(group))
+            # Publish partial data now, but keep profiles for the next poll.
+            group['_dirty'] = False
     return records
 
 
@@ -338,6 +342,7 @@ def poll_track(store, arrival_at: datetime):
 
 def poll_scdp(store):
     state = store.file_states['scdp']
+    records = []
     source = get_runtime_data_source()
     lines = read_appended_lines_if_exists(
         source['scdp_file'],
@@ -361,6 +366,8 @@ def poll_scdp(store):
         record = parse_scdp_line(line, state['column_map'])
         if record:
             store.put_scdp(record)
+            records.append(record)
+    return records
 
 
 def poll_icfp(store):
@@ -434,12 +441,13 @@ def finalize_mwr_pending(store, arrival_at: datetime) -> List[MwrRecord]:
 async def poll_all_sources(store):
     arrival_at = datetime.now()
     poll_track(store, arrival_at=arrival_at)
-    poll_scdp(store)
+    scdp_records = poll_scdp(store)
     icfp_records = poll_icfp(store)
     mwr_records = poll_mwr(store, arrival_at=arrival_at)
     mwr_records.extend(finalize_mwr_pending(store, arrival_at=arrival_at))
     return {
         'arrival_at': arrival_at,
+        'scdp_records': scdp_records,
         'icfp_records': icfp_records,
         'mwr_records': mwr_records,
     }

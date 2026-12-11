@@ -65,6 +65,7 @@ class InMemoryStore:
         while len(data) > self.max_history_seconds:
             oldest_key, _ = data.popitem(last=False)
             self.mwr_arrival_at.pop(oldest_key, None)
+            self.mwr_pending.pop(oldest_key, None)
 
     def _trim_track(self, data: OrderedDict):
         if self.max_track_history_seconds <= 0:

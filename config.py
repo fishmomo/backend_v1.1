@@ -1,5 +1,6 @@
 import json
 import os
+import secrets
 from pathlib import Path
 
 # Env-driven overrides (set via .env in deployment)
@@ -96,7 +97,13 @@ AUTO_OPEN_BROWSER = True
 
 # Auth
 AUTH_ENABLED = True
-AUTH_SECRET_KEY = _env_secret or 'change-this-local-session-secret'
+# A missing or legacy example key must never make sessions forgeable.
+# Without an explicit private key, sessions expire when this process restarts.
+AUTH_SECRET_KEY = (
+    _env_secret
+    if _env_secret and _env_secret != 'change-this-local-session-secret'
+    else secrets.token_urlsafe(32)
+)
 SESSION_TTL_SECONDS = 12 * 60 * 60
 ROLE_PERMISSIONS = {
     'full': [

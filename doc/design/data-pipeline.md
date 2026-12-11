@@ -104,7 +104,7 @@ MWR 以 `DateTime` 和第三列 `type` 区分廓线类型：
 | `13` | 相对湿度廓线 | `humidity_profile` |
 | `14` | 液态水廓线 | `liquid_water_profile` |
 
-同一时间点的四类廓线先进入 `store.mwr_pending`。当四类齐全时生成 `MwrRecord`；后台轮询末尾会把未齐全的 pending 组刷出为 `partial`。
+同一时间点的四类廓线先进入 `store.mwr_pending`。当四类齐全时生成 `MwrRecord` 并移除 pending；后台轮询末尾会把有新增廓线的未完整组输出为 `partial`，同时保留分组以便跨轮询补齐。没有新增廓线时不重复输出。启用历史上限时，pending 随对应 MWR 缓存淘汰；切换数据源或重置缓存时一并清空。
 
 MWR 保留高度层由 `MWR_LEVELS_M` 控制，当前为 0-1000 m。
 
@@ -136,7 +136,7 @@ ICFP 和 MWR 对齐结果都带有：
 `app.py` 中 `background_loop()` 的主要步骤：
 
 1. `poll_all_sources(store)` 读取新增源数据。
-2. ICFP/MWR 新记录到达时，对已有 aligned frame 做回填候选。
+2. SCDP 新记录到达时回填同秒的已有 aligned frame；ICFP/MWR 新记录到达时按各自窗口选择回填候选。MWR 从 partial 补齐后也会回填并推送更新。
 3. 对到达时间超过 `ALIGN_DELAY_SEC` 的 Track 记录执行首次对齐。
 4. 对齐成功后写入 `store.aligned_store`。
 5. 通过 WebSocket 广播 `frame.to_dict()`。

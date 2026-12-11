@@ -184,6 +184,8 @@ manager = ConnectionManager()
 
 密码哈希格式推荐 `pbkdf2_sha256$iterations$salt$hash`，可用 `python scripts/hash_password.py` 生成。旧的 `sha256:` 和明文字段仅为兼容历史配置保留，不建议继续使用。
 
+会话密钥来自 `BACKEND_AUTH_SECRET_KEY`；未设置或仍使用旧示例密钥时，进程启动生成随机密钥，重启后需要重新登录。验证会话时还会核对账号是否存在，角色和权限取自当前已加载的账号配置，不信任 cookie 内的角色字段。
+
 ### POST `/api/logout`
 
 清除会话 cookie。

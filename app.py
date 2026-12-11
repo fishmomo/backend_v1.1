@@ -592,6 +592,11 @@ async def background_loop():
         try:
             poll_result = await poll_all_sources(store)
             backfill_times = set()
+            for scdp_record in poll_result.get('scdp_records', []):
+                t = scdp_record.time
+                if t in store.aligned_store:
+                    backfill_times.add(t)
+
             for icfp_record in poll_result.get('icfp_records', []):
                 start_time = icfp_record.time
                 end_time = start_time + timedelta(seconds=ICFP_LOOKBACK_SEC)
