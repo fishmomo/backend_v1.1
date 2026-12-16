@@ -861,7 +861,8 @@ body::before {
 .local-radar-status,
 .himawari-status,
 .zoom-status,
-.flight-info-status {
+.flight-info-status,
+.pointer-coords-status {
     padding: 6px 8px;
     border: 1px solid rgba(77, 204, 255, 0.34);
     border-radius: 4px;
@@ -875,6 +876,20 @@ body::before {
 
 .flight-info-status {
     min-width: 132px;
+}
+
+.pointer-coords-status {
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.anchor-import-status:empty {
+    display: none;
+}
+
+.anchor-import-status {
+    color: #d7fff3;
+    font-size: 12px;
 }
 
 .measure-info-status {

@@ -54,7 +54,7 @@ const TEMPORARY_AIRSPACE_SAMPLE = {
         },
     ],
 };
-const FRONTEND_BUILD = '2026-12-16-local-track-time';
+const FRONTEND_BUILD = '2026-12-16-preset-track-import';
 const AREA_BOUNDARY_WARNING_DEG = 0.02;
 const EARTH_RADIUS_KM = 6371.0088;
 const MAX_AZIMUTH_SECTOR_COUNT = 72;
@@ -289,6 +289,9 @@ const elements = {
     measureDistanceClear: document.getElementById('measure-distance-clear'),
     anchorPointEnabled: document.getElementById('anchor-point-enabled'),
     anchorListOpen: document.getElementById('anchor-list-open'),
+    anchorImport: document.getElementById('anchor-import'),
+    anchorImportFile: document.getElementById('anchor-import-file'),
+    anchorImportStatus: document.getElementById('anchor-import-status'),
     anchorClear: document.getElementById('anchor-clear'),
     anchorSize: document.getElementById('anchor-size'),
     anchorAltitude: document.getElementById('anchor-altitude'),
@@ -595,6 +598,22 @@ zoomStatus.onAdd = () => {
     return div;
 };
 zoomStatus.addTo(map);
+
+const pointerCoordsControl = L.control({ position: 'topleft' });
+pointerCoordsControl.onAdd = () => {
+    const div = L.DomUtil.create('div', 'pointer-coords-status');
+    div.textContent = '经度 —  纬度 —';
+    return div;
+};
+pointerCoordsControl.addTo(map);
+
+function updatePointerCoords(latlng) {
+    const node = document.querySelector('.pointer-coords-status');
+    if (!node) return;
+    node.textContent = latlng
+        ? `经度 ${latlng.lng.toFixed(4)}  纬度 ${latlng.lat.toFixed(4)}`
+        : '经度 —  纬度 —';
+}
 
 function applyBaseTileLayer(source) {
     state.mapSource = source;
@@ -2572,6 +2591,116 @@ function exportAnchorCsv() {
     URL.revokeObjectURL(url);
 }
 
+function parseCsvRows(text) {
+    const rows = [];
+    let row = [];
+    let field = '';
+    let quoted = false;
+    for (let index = 0; index < text.length; index += 1) {
+        const char = text[index];
+        if (char === '"') {
+            if (quoted && text[index + 1] === '"') {
+                field += '"';
+                index += 1;
+            } else {
+                quoted = !quoted;
+            }
+        } else if (char === ',' && !quoted) {
+            row.push(field);
+            field = '';
+        } else if ((char === '\n' || char === '\r') && !quoted) {
+            row.push(field);
+            if (row.some((value) => value.trim())) rows.push(row);
+            row = [];
+            field = '';
+            if (char === '\r' && text[index + 1] === '\n') index += 1;
+        } else {
+            field += char;
+        }
+    }
+    if (quoted) throw new Error('CSV 引号未闭合');
+    row.push(field);
+    if (row.some((value) => value.trim())) rows.push(row);
+    return rows;
+}
+
+function parsePresetTrack(text, extension) {
+    const source = String(text).replace(/^\ufeff/, '');
+    let rows;
+    if (extension === 'csv') {
+        rows = parseCsvRows(source);
+        const header = ['序号', '经度', '纬度', '地名', '航程'];
+        if (!rows.length || header.some((name, index) => rows[0][index]?.trim() !== name)) {
+            throw new Error('CSV 表头应为：序号,经度,纬度,地名,航程');
+        }
+        rows = rows.slice(1);
+    } else if (extension === 'txt') {
+        rows = source.split(/\r\n|\n|\r/).filter((line) => line.trim()).map((line) => line.split('\t'));
+    } else {
+        throw new Error('仅支持本页面导出的 TXT 或 CSV');
+    }
+    if (!rows.length) throw new Error('文件中没有航迹点');
+    return rows.map((row, index) => {
+        if (row.length !== 5 || !/^\d+$/.test(row[0].trim())) {
+            throw new Error(`第 ${index + 1} 个点的列数或序号无效`);
+        }
+        const lonText = row[1].trim();
+        const latText = row[2].trim();
+        const lng = Number(lonText);
+        const lat = Number(latText);
+        if (!lonText || !latText || !Number.isFinite(lng) || !Number.isFinite(lat)
+            || Math.abs(lng) > 180 || Math.abs(lat) > 90) {
+            throw new Error(`第 ${index + 1} 个点的经纬度无效`);
+        }
+        const altitudeM = extension === 'txt' ? Number(row[3].trim()) : currentAnchorAltitude();
+        if (!Number.isFinite(altitudeM)) throw new Error(`第 ${index + 1} 个点的海拔无效`);
+        const place = extension === 'csv' ? row[3].trim() : '';
+        return {
+            id: index + 1,
+            name: String(index + 1),
+            lat,
+            lng,
+            altitudeM,
+            symbol: extension === 'txt' ? row[4].trim() : currentAnchorSymbol(),
+            createdAt: new Date().toISOString(),
+            place,
+            placeEdited: Boolean(place),
+            placePending: !place,
+        };
+    });
+}
+
+async function importPresetTrackFile(file) {
+    const status = elements.anchorImportStatus;
+    try {
+        const extension = file.name.split('.').pop().toLowerCase();
+        const anchors = parsePresetTrack(await file.text(), extension);
+        state.anchorPoints = anchors;
+        state.nextAnchorId = anchors.length + 1;
+        drawAnchorPoints();
+        const bounds = L.latLngBounds(anchors.map((anchor) => [anchor.lat, anchor.lng]));
+        if (anchors.length === 1) {
+            map.setView(bounds.getCenter(), Math.max(map.getZoom(), 12), { animate: false });
+        } else {
+            map.fitBounds(bounds, { padding: [40, 40], maxZoom: 14, animate: false });
+        }
+        status.textContent = `已导入 ${anchors.length} 个预设航迹点`;
+        anchors.filter((anchor) => anchor.placePending).forEach((anchor) => {
+            lookupAnchorPlace(anchor.lng, anchor.lat)
+                .then((location) => {
+                    if (!anchor.placeEdited) anchor.place = location.county || location.city || '';
+                })
+                .catch((error) => console.warn('[anchor-location] lookup failed:', error))
+                .finally(() => {
+                    anchor.placePending = false;
+                    if (state.anchorPoints.includes(anchor)) renderAnchorTable();
+                });
+        });
+    } catch (error) {
+        status.textContent = `导入失败：${error.message}`;
+    }
+}
+
 function undoAnchorPoint() {
     if (!state.anchorPoints.length) {
         updateAnchorStatus();
@@ -2586,6 +2715,7 @@ function clearAnchorPoints() {
     state.anchorPoints = [];
     state.nextAnchorId = 1;
     anchorLayer.clearLayers();
+    if (elements.anchorImportStatus) elements.anchorImportStatus.textContent = '';
     renderAnchorTable();
     updateAnchorStatus();
 }
@@ -4524,6 +4654,14 @@ function bindEvents() {
     if (elements.anchorExportCsv) {
         elements.anchorExportCsv.addEventListener('click', exportAnchorCsv);
     }
+    if (elements.anchorImport && elements.anchorImportFile) {
+        elements.anchorImport.addEventListener('click', () => elements.anchorImportFile.click());
+        elements.anchorImportFile.addEventListener('change', () => {
+            const file = elements.anchorImportFile.files[0];
+            if (file) importPresetTrackFile(file);
+            elements.anchorImportFile.value = '';
+        });
+    }
     if (elements.anchorModal) {
         elements.anchorModal.addEventListener('click', (event) => {
             if (event.target === elements.anchorModal) {
@@ -4597,6 +4735,8 @@ function bindEvents() {
         }
         selectHistoricalTrackPoint(nearest.frame.time);
     });
+    map.on('mousemove', (event) => updatePointerCoords(event.latlng));
+    map.getContainer().addEventListener('pointerleave', () => updatePointerCoords(null));
     map.on('movestart move moveend zoomstart zoom zoomend dragstart drag dragend', () => {
         pauseMapRefreshByInteraction();
     });

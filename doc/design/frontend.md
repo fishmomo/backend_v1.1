@@ -110,6 +110,8 @@ Leaflet 地图包含：
 
 锚点列表显示序号、四位小数经纬度、可编辑地名及到上一锚点的直线航程（首点 0 km）。地名由前端按需读取本地县级边界预填，未匹配时留空供手填，无需重启后端。CSV 按这五列导出并带 UTF-8 BOM；原 TXT 的字段与格式保持不变。县级边界查询使用项目内 `frontend/map_assets/china_counties/` 的 5° 网格文件，由共享库 `python_qixianglianxi_shp_china_qu_china_quji.shp` 转换，按用户确认的 WGS84 经纬度处理，几何做约 0.0001° 简化；边界附近的预填结果应人工核对。
 
+“导入预设航迹 TXT/CSV”读取本页面导出的五列文件，按行顺序恢复编号锚点与连线，并定位到路线范围。导入前校验所有经纬度，成功后替换当前锚点，实时 Track 航迹不受影响；CSV 地名直接恢复，TXT 地名按本地县级边界补填。文件没有时间字段，因此仅重绘静态预设路线，不参与时间回放。地图左上角显示鼠标所在位置的经纬度（四位小数），鼠标移出地图时清空坐标。
+
 `app.js` 为 RainViewer、本地云雷达、Himawari、重要路径等建立了独立 pane，便于控制层级和点击穿透。地图业务图层从上到下为：锚点、测距、航迹/飞机、区域边界、本地云雷达、重要路径/固定路径、RainViewer 雷达、RainViewer 覆盖范围、Himawari。区域边界使用绑定到 `areaBoundaryPane` 的 SVG renderer；重要路径、固定路径、雷达探测范围圆周和方位角线使用绑定到 `importantPathPane` 的 SVG renderer；航迹线、飞机点和回放轨迹点使用绑定到 `trackPane` 的 Canvas renderer，避免 `preferCanvas` 下被瓦片图层盖住。PPI 与 RPI 同时开启时，前端分别请求最新数据并以 Canvas 绘制，绘制顺序固定为 PPI 先画、RPI 后画。
 
 固定空域/重要路径默认不直接渲染，由左侧“现有空域”勾选框控制；勾选后显示 `reference/important_points.json` 中的固定空域、重要点位和重要路径。雷达探测范围圆周和方位角线额外受本地云雷达权限与“叠加本地云雷达”开关联动控制，lite 账号不会绘制该范围辅助线。

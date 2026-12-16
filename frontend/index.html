@@ -10,7 +10,7 @@
         integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY="
         crossorigin=""
     >
-    <link rel="stylesheet" href="/static/styles.css?v=20261212-airspace-airports">
+    <link rel="stylesheet" href="/static/styles.css?v=20261216-preset-track-import">
 </head>
 <body>
     <header class="topbar">
@@ -153,6 +153,9 @@
                     <span>锚点</span>
                 </label>
                 <button id="anchor-list-open" type="button">锚点列表</button>
+                <button id="anchor-import" type="button">导入预设航迹 TXT/CSV</button>
+                <input id="anchor-import-file" type="file" accept=".txt,.csv,text/plain,text/csv" hidden>
+                <div id="anchor-import-status" class="anchor-import-status" role="status" aria-live="polite"></div>
                 <button id="anchor-clear" type="button">清除锚点</button>
                 <label>
                     <span>锚点大小</span>
@@ -386,6 +389,6 @@
         crossorigin=""
     ></script>
     <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js"></script>
-    <script src="/static/app.js?v=20261216-local-track-time"></script>
+    <script src="/static/app.js?v=20261216-preset-track-import"></script>
 </body>
 </html>
