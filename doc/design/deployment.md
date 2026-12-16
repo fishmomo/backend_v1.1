@@ -106,6 +106,8 @@ MAX_HISTORY_SECONDS = 0
 
 `MAX_HISTORY_SECONDS = 0` 表示历史回放详细帧不按 60min 裁剪；实时页面仍由前端时间窗口控制显示范围。
 
+业务文件路径由 `BACKEND_DATA_BASE_DIR`、`BACKEND_DATE1`、`BACKEND_NUM`、`BACKEND_AIRCRAFT_MODEL`、`BACKEND_MWR_STATION_ID` 控制。本地可直接编辑项目根目录 `.env`（当前为 D109 的 UNC 共享目录），`config.py` 导入时读取它；修改后重启服务。远端应在自己的 `.env` 中填写实际 Linux 挂载路径；进程环境变量优先于文件值。
+
 业务文件路径：
 
 ```python

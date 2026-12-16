@@ -77,6 +77,8 @@ DOM 引用集中在 `dom` 对象，图表实例集中在 `charts` 对象。
 
 实时模式下，WebSocket 新帧会进入历史数组并刷新地图与图表，左侧“历史长度”默认 10min，需点击旁边确认按钮后生效；“回放点间隔”默认 10s，也使用独立确认按钮。回放模式下，用户通过 slider、播放按钮或地图历史点选取历史帧；历史回放不再按 60min 截断，进入历史模式、播放历史或点击历史航迹点时，详细观测时间轴统一加载当前选中时刻附近 20min。
 
+Track、SCDP、ICFP、MWR 的接口时间是无时区后缀的当地时间，前端按原字段显示日期和时分秒，不做时区换算。带时区信息的外部时间按北京时间显示。
+
 admin/full 图表权限下，中部地图下方的时序图区域可上下折叠，右侧传感器图表区域可左右折叠。折叠状态只影响当前前端页面，不写入配置；折叠后地图区域通过 CSS grid 自动扩展，并在状态变化后触发地图和图表 resize。
 
 “过冷水汽饱和区识别”标题由面板 header 承担，ECharts 内部 `title.show=false`，避免图内标题挤占绘图区。该图的 legend 与绘图区距离由 `frontend/app.js` 顶部常量控制：`MWR_ZONE_VISUAL_MAP_TOP` 控制 legend 顶部位置，`MWR_ZONE_GRID_TOP` 控制绘图区顶部位置，`MWR_ZONE_GRID_BOTTOM` 控制绘图区底部留白。
@@ -104,9 +106,15 @@ Leaflet 地图包含：
 | 锚点 | 用户点击生成 |
 | 区域边界 | 用户输入经纬度边界生成 |
 
+测距终点及鼠标预览标签显示“本段距离 / 累计距离”；本段距离为上一测距点到当前点的距离，撤销测距点后重新计算。地图右上角状态仍显示累计距离。
+
+锚点列表显示序号、四位小数经纬度、可编辑地名及到上一锚点的直线航程（首点 0 km）。地名由前端按需读取本地县级边界预填，未匹配时留空供手填，无需重启后端。CSV 按这五列导出并带 UTF-8 BOM；原 TXT 的字段与格式保持不变。县级边界查询使用项目内 `frontend/map_assets/china_counties/` 的 5° 网格文件，由共享库 `python_qixianglianxi_shp_china_qu_china_quji.shp` 转换，按用户确认的 WGS84 经纬度处理，几何做约 0.0001° 简化；边界附近的预填结果应人工核对。
+
 `app.js` 为 RainViewer、本地云雷达、Himawari、重要路径等建立了独立 pane，便于控制层级和点击穿透。地图业务图层从上到下为：锚点、测距、航迹/飞机、区域边界、本地云雷达、重要路径/固定路径、RainViewer 雷达、RainViewer 覆盖范围、Himawari。区域边界使用绑定到 `areaBoundaryPane` 的 SVG renderer；重要路径、固定路径、雷达探测范围圆周和方位角线使用绑定到 `importantPathPane` 的 SVG renderer；航迹线、飞机点和回放轨迹点使用绑定到 `trackPane` 的 Canvas renderer，避免 `preferCanvas` 下被瓦片图层盖住。PPI 与 RPI 同时开启时，前端分别请求最新数据并以 Canvas 绘制，绘制顺序固定为 PPI 先画、RPI 后画。
 
-固定空域/重要路径默认不直接渲染，由左侧“空域显示”勾选框控制；勾选后显示 `reference/important_points.json` 中的固定空域、重要点位和重要路径。雷达探测范围圆周和方位角线额外受本地云雷达权限与“叠加本地云雷达”开关联动控制，lite 账号不会绘制该范围辅助线。
+固定空域/重要路径默认不直接渲染，由左侧“现有空域”勾选框控制；勾选后显示 `reference/important_points.json` 中的固定空域、重要点位和重要路径。雷达探测范围圆周和方位角线额外受本地云雷达权限与“叠加本地云雷达”开关联动控制，lite 账号不会绘制该范围辅助线。
+
+空域开关现分为“全部空域”“现有空域”“罗定空域”：现有组沿用 `reference/important_points.json`，罗定组由 `frontend/map_assets/luoding_airspace.json` 提供 KY01–KY11 边界，整组开关，边界不填充。全选框在仅启用一组时显示半选状态。`frontend/map_assets/airports.json` 提供四个静态机场点，以机场图标显示，点击可查看名称和经纬度；机场不参与初始地图自动缩放。两份地图资源由提供的 TXT/GBK CSV 转换而来，运行时无需访问原始 D 盘文件。
 
 本地云雷达刷新机制：
 

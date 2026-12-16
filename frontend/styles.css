@@ -709,6 +709,22 @@ body::before {
     border: none;
 }
 
+.airspace-group-toggle {
+    margin-left: 18px;
+}
+
+.airport-icon {
+    background: #f8fafc;
+    border: 2px solid #92400e;
+    border-radius: 50%;
+    color: #92400e;
+    font-size: 19px;
+    font-weight: 700;
+    line-height: 24px;
+    text-align: center;
+    box-shadow: 0 0 8px rgba(0, 0, 0, 0.5);
+}
+
 .important-point-marker {
     display: inline-block;
     width: 14px;
@@ -931,6 +947,17 @@ body::before {
     border: none;
     background: transparent;
     pointer-events: none;
+}
+
+.anchor-place-input {
+    width: 100%;
+    min-width: 90px;
+    box-sizing: border-box;
+    padding: 5px 7px;
+    border: 1px solid rgba(151, 173, 190, 0.35);
+    border-radius: 4px;
+    background: rgba(8, 14, 20, 0.9);
+    color: #e7eef3;
 }
 
 .measure-distance-label span {

@@ -202,10 +202,21 @@ python get_radar/radar_latlon_grid_demo.py
 
 ## 配置重点
 
-主要配置集中在 [config.py](./config.py)：
+本地业务数据源直接编辑项目根目录的 `.env`，无需修改 `config.py`。该文件已忽略，不会提交；修改后重启服务生效。当前本机内容为：
+
+```env
+BACKEND_DATA_BASE_DIR=\\10.100.0.131\PlaneG\D109
+BACKEND_DATE1=2026-12-15
+BACKEND_NUM=1
+BACKEND_AIRCRAFT_MODEL=D109
+BACKEND_MWR_STATION_ID=59754
+```
+
+远端 Linux 的 `.env` 应填写实际挂载路径，可参考 [.env.example](./.env.example)。环境中已有的同名变量优先于 `.env`。路径生成规则和其余运行参数仍集中在 [config.py](./config.py)：
 
 - `DATE1`、`DATE2`、`NUM`、`AIRCRAFT_MODEL`：业务日期、架次编号和默认机型，Track/SCDP/ICFP/MWR 与本地云雷达路径都会使用这些日期变量。
 - `DATA_BASE_DIR`、`build_data_source_paths()`：四类业务文件路径生成规则。`readers.py` 不硬编码业务目录或文件命名模板，只读取该函数返回的路径。
+- `MWR_STATION_ID`：MWR 业务文件名中的站号，当前 D109 数据为 `59754`。
 - `TRACK_FILE`、`SCDP_FILE`、`ICFP_FILE`、`MWR_FILE`：由默认日期/架次生成的业务数据输入文件。
 - `ALLOW_SIMULATED_FALLBACK`：主业务文件缺失时是否允许回退到 `simulated_data/`。
 - `POLL_INTERVAL_SEC`：后台业务数据轮询间隔。

@@ -54,7 +54,7 @@ const TEMPORARY_AIRSPACE_SAMPLE = {
         },
     ],
 };
-const FRONTEND_BUILD = '2026-07-02-admin-history-window-fix';
+const FRONTEND_BUILD = '2026-12-16-local-track-time';
 const AREA_BOUNDARY_WARNING_DEG = 0.02;
 const EARTH_RADIUS_KM = 6371.0088;
 const MAX_AZIMUTH_SECTOR_COUNT = 72;
@@ -194,6 +194,9 @@ const state = {
     importantPoints: DEFAULT_IMPORTANT_POINTS,
     importantPointsLoaded: false,
     fixedOverlayEnabled: false,
+    luodingAirspaceEnabled: false,
+    luodingAirspace: [],
+    airports: [],
     mapMiniMode: false,
     mapPanelTop: 0,
     mapPanelHeight: 0,
@@ -272,6 +275,8 @@ const elements = {
     radarOverlayEnabled: document.getElementById('radar-overlay-enabled'),
     radarCoverageEnabled: document.getElementById('radar-coverage-enabled'),
     fixedOverlayEnabled: document.getElementById('fixed-overlay-enabled'),
+    existingAirspaceEnabled: document.getElementById('existing-airspace-enabled'),
+    luodingAirspaceEnabled: document.getElementById('luoding-airspace-enabled'),
     radarOpacity: document.getElementById('radar-opacity'),
     radarOpacityValue: document.getElementById('radar-opacity-value'),
     localRadarEnabled: document.getElementById('local-radar-enabled'),
@@ -293,6 +298,7 @@ const elements = {
     anchorModalCloseSecondary: document.getElementById('anchor-modal-close-secondary'),
     anchorModalClear: document.getElementById('anchor-modal-clear'),
     anchorExportTxt: document.getElementById('anchor-export-txt'),
+    anchorExportCsv: document.getElementById('anchor-export-csv'),
     anchorTableBody: document.getElementById('anchor-table-body'),
     areaBoundaryEnabled: document.getElementById('area-boundary-enabled'),
     boundaryLeft: document.getElementById('boundary-left'),
@@ -1004,6 +1010,8 @@ const selectedTrackMarker = L.circleMarker([0, 0], {
 const trackPointLayer = L.layerGroup().addTo(map);
 const importantPointLayer = L.layerGroup().addTo(map);
 const importantPathLayer = L.layerGroup().addTo(map);
+const luodingAirspaceLayer = L.layerGroup().addTo(map);
+const airportLayer = L.layerGroup().addTo(map);
 const areaBoundaryLayer = L.layerGroup().addTo(map);
 const temporaryAirspaceLayer = L.featureGroup().addTo(map);
 const measureLayer = L.layerGroup().addTo(map);
@@ -1503,6 +1511,75 @@ function renderImportantPoints() {
     fitInitialMapView([]);
 }
 
+function renderLuodingAirspace() {
+    luodingAirspaceLayer.clearLayers();
+    if (!state.luodingAirspaceEnabled) return;
+    state.luodingAirspace.forEach((area) => {
+        if (!Array.isArray(area.points) || area.points.length < 4) return;
+        const coords = area.points.map(([lon, lat]) => [lat, lon]);
+        const polygon = L.polygon(coords, {
+            color: area.id === 'KY01' ? '#38bdf8' : '#f59e0b',
+            weight: area.id === 'KY01' ? 3 : 2,
+            fillOpacity: 0,
+            pane: 'importantPathPane',
+            renderer: importantPathRenderer,
+            interactive: false,
+        });
+        luodingAirspaceLayer.addLayer(polygon);
+        const middle = pathMidpoint(coords);
+        if (middle) luodingAirspaceLayer.addLayer(L.marker(middle, {
+            icon: L.divIcon({ className: 'important-path-label', html: `<span>${escapeHtml(area.id)}</span>` }),
+            keyboard: false, interactive: false, pane: 'fixedTooltipPane',
+        }));
+    });
+}
+
+function syncAirspaceGroupControls() {
+    const existing = state.fixedOverlayEnabled;
+    const luoding = state.luodingAirspaceEnabled;
+    elements.existingAirspaceEnabled.checked = existing;
+    elements.luodingAirspaceEnabled.checked = luoding;
+    elements.fixedOverlayEnabled.checked = existing && luoding;
+    elements.fixedOverlayEnabled.indeterminate = existing !== luoding;
+}
+
+function renderAirports() {
+    airportLayer.clearLayers();
+    state.airports.forEach((airport) => {
+        const lat = Number(airport.lat);
+        const lon = Number(airport.lon);
+        if (!Number.isFinite(lat) || !Number.isFinite(lon)) return;
+        const icon = L.divIcon({
+            className: 'airport-icon',
+            html: '<span aria-hidden="true">✈</span>',
+            iconSize: [28, 28], iconAnchor: [14, 14], popupAnchor: [0, -14],
+        });
+        const marker = L.marker([lat, lon], { icon, pane: 'fixedPointPane' });
+        marker.bindTooltip(escapeHtml(airport.name));
+        marker.bindPopup(`<strong>${escapeHtml(airport.name)}</strong><br>${lon.toFixed(4)}, ${lat.toFixed(4)}`);
+        airportLayer.addLayer(marker);
+    });
+}
+
+async function loadStaticMapAssets() {
+    const assets = [
+        ['/static/map_assets/luoding_airspace.json', 'luodingAirspace', renderLuodingAirspace],
+        ['/static/map_assets/airports.json', 'airports', renderAirports],
+    ];
+    await Promise.all(assets.map(async ([url, key, render]) => {
+        try {
+            const response = await fetch(url);
+            if (!response.ok) throw new Error(`status ${response.status}`);
+            const data = await response.json();
+            if (!Array.isArray(data)) throw new Error('expected array');
+            state[key] = data;
+            render();
+        } catch (error) {
+            console.warn(`[static-map] ${url} failed:`, error);
+        }
+    }));
+}
+
 function temporaryAirspaceSampleText() {
     return JSON.stringify(TEMPORARY_AIRSPACE_SAMPLE, null, 2);
 }
@@ -1737,22 +1814,32 @@ function parseTime(value) {
 }
 
 function formatClock(value) {
+    const localTime = typeof value === 'string'
+        ? value.match(/^\d{4}-\d{2}-\d{2}T(\d{2}:\d{2}:\d{2})(?:\.\d+)?$/)
+        : null;
+    if (localTime) {
+        return localTime[1];
+    }
     const time = parseTime(value);
-    if (!time) {
+    if (!time || Number.isNaN(time.getTime())) {
         return '--:--:--';
     }
-    return time.toLocaleTimeString('zh-CN', { hour12: false });
+    return time.toLocaleTimeString('zh-CN', { hour12: false, timeZone: 'Asia/Shanghai' });
 }
 
 function formatDate(value) {
+    const localDate = typeof value === 'string'
+        ? value.match(/^(\d{4})-(\d{2})-(\d{2})T\d{2}:\d{2}:\d{2}(?:\.\d+)?$/)
+        : null;
+    if (localDate) {
+        return `${localDate[1]}/${localDate[2]}/${localDate[3]}`;
+    }
     const time = parseTime(value);
-    if (!time) {
+    if (!time || Number.isNaN(time.getTime())) {
         return '----/--/--';
     }
-    const year = time.getFullYear();
-    const month = String(time.getMonth() + 1).padStart(2, '0');
-    const day = String(time.getDate()).padStart(2, '0');
-    return `${year}/${month}/${day}`;
+    return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' })
+        .format(time).replaceAll('-', '/');
 }
 
 function formatMetric(value, digits = 0, suffix = '') {
@@ -1801,7 +1888,8 @@ function drawMeasurePreview(latlng) {
 
     const previous = state.measurePoints[state.measurePoints.length - 1];
     const previewPoint = L.latLng(latlng.lat, latlng.lng);
-    const previewTotal = state.measureTotalMeters + map.distance(previous, previewPoint);
+    const previewSegment = map.distance(previous, previewPoint);
+    const previewTotal = state.measureTotalMeters + previewSegment;
     L.polyline([previous, previewPoint], {
         color: '#f4b84a',
         weight: 2,
@@ -1824,7 +1912,7 @@ function drawMeasurePreview(latlng) {
     L.marker(previewPoint, {
         icon: L.divIcon({
             className: 'measure-distance-label measure-distance-preview-label',
-            html: `<span>${formatDistance(previewTotal)}</span>`,
+            html: `<span>本段 ${formatDistance(previewSegment)} / 累计 ${formatDistance(previewTotal)}</span>`,
             iconAnchor: [0, -12],
         }),
         keyboard: false,
@@ -2171,6 +2259,9 @@ function drawMeasureDistance() {
     });
 
     if (state.measurePoints.length >= 2) {
+        const lastPoint = state.measurePoints[state.measurePoints.length - 1];
+        const previousPoint = state.measurePoints[state.measurePoints.length - 2];
+        const lastSegment = map.distance(previousPoint, lastPoint);
         L.polyline(state.measurePoints, {
             color: '#f4b84a',
             weight: 3,
@@ -2185,7 +2276,7 @@ function drawMeasureDistance() {
         L.marker(state.measurePoints[state.measurePoints.length - 1], {
             icon: L.divIcon({
                 className: 'measure-distance-label',
-                html: `<span>${formatDistance(state.measureTotalMeters)}</span>`,
+                html: `<span>本段 ${formatDistance(lastSegment)} / 累计 ${formatDistance(state.measureTotalMeters)}</span>`,
                 iconAnchor: [0, -12],
             }),
             keyboard: false,
@@ -2289,30 +2380,42 @@ function renderAnchorTable() {
         return;
     }
     elements.anchorTableBody.innerHTML = '';
+    if (elements.anchorExportCsv) {
+        elements.anchorExportCsv.disabled = state.anchorPoints.some((anchor) => anchor.placePending);
+    }
     if (!state.anchorPoints.length) {
         const row = document.createElement('tr');
         const cell = document.createElement('td');
-        cell.colSpan = 6;
+        cell.colSpan = 5;
         cell.textContent = '暂无锚点';
         row.appendChild(cell);
         elements.anchorTableBody.appendChild(row);
         return;
     }
 
-    state.anchorPoints.forEach((anchor) => {
+    state.anchorPoints.forEach((anchor, index) => {
         const row = document.createElement('tr');
         [
-            String(anchor.id),
-            formatAnchorCoord(anchor.lng),
-            formatAnchorCoord(anchor.lat),
-            formatAnchorAltitude(anchor.altitudeM),
-            String(anchor.symbol),
-            formatAnchorTime(anchor.createdAt),
+            String(index + 1),
+            Number(anchor.lng).toFixed(4),
+            Number(anchor.lat).toFixed(4),
         ].forEach((value) => {
             const cell = document.createElement('td');
             cell.textContent = value;
             row.appendChild(cell);
         });
+        const placeCell = document.createElement('td');
+        const placeInput = document.createElement('input');
+        placeInput.type = 'text';
+        placeInput.className = 'anchor-place-input';
+        placeInput.value = anchor.place || '';
+        placeInput.placeholder = anchor.placePending ? '定位中…' : '待填写';
+        placeInput.addEventListener('input', () => { anchor.place = placeInput.value; anchor.placeEdited = true; });
+        placeCell.appendChild(placeInput);
+        row.appendChild(placeCell);
+        const distanceCell = document.createElement('td');
+        distanceCell.textContent = `${anchorSegmentKm(index).toFixed(1)}km`;
+        row.appendChild(distanceCell);
         elements.anchorTableBody.appendChild(row);
     });
 }
@@ -2364,7 +2467,7 @@ function addAnchorPoint(latlng) {
     }
     const id = state.nextAnchorId;
     state.nextAnchorId += 1;
-    state.anchorPoints.push({
+    const anchor = {
         id,
         name: String(id),
         lat,
@@ -2372,8 +2475,101 @@ function addAnchorPoint(latlng) {
         altitudeM: currentAnchorAltitude(),
         symbol: currentAnchorSymbol(),
         createdAt: new Date().toISOString(),
-    });
+        place: '',
+        placeEdited: false,
+        placePending: true,
+    };
+    state.anchorPoints.push(anchor);
     drawAnchorPoints();
+    lookupAnchorPlace(lng, lat)
+        .then((location) => {
+            if (!anchor.placeEdited) anchor.place = location.county || location.city || '';
+        })
+        .catch((error) => console.warn('[anchor-location] lookup failed:', error))
+        .finally(() => {
+            anchor.placePending = false;
+            if (state.anchorPoints.includes(anchor)) renderAnchorTable();
+        });
+}
+
+const countyTileRequests = new Map();
+
+function pointInRing(lon, lat, ring) {
+    let inside = false;
+    let previous = ring[ring.length - 1];
+    for (const current of ring) {
+        const [x1, y1] = previous;
+        const [x2, y2] = current;
+        if ((y1 > lat) !== (y2 > lat) && lon < (x2 - x1) * (lat - y1) / (y2 - y1) + x1) {
+            inside = !inside;
+        }
+        previous = current;
+    }
+    return inside;
+}
+
+async function lookupAnchorPlace(lon, lat) {
+    const tileKey = `${Math.floor(lon / 5)}_${Math.floor(lat / 5)}`;
+    if (!countyTileRequests.has(tileKey)) {
+        const request = fetch(`/static/map_assets/china_counties/${tileKey}.json.gz`)
+            .then(async (response) => {
+                if (response.status === 404) return [];
+                if (!response.ok) throw new Error(`boundary status ${response.status}`);
+                const stream = response.body.pipeThrough(new DecompressionStream('gzip'));
+                return new Response(stream).json();
+            });
+        countyTileRequests.set(tileKey, request);
+    }
+    const counties = await countyTileRequests.get(tileKey);
+    for (const [county, city, bbox, polygons] of counties) {
+        if (lon < bbox[0] - 0.0001 || lon > bbox[2] + 0.0001
+            || lat < bbox[1] - 0.0001 || lat > bbox[3] + 0.0001) continue;
+        for (const rings of polygons) {
+            if (rings.length && pointInRing(lon, lat, rings[0])
+                && !rings.slice(1).some((hole) => pointInRing(lon, lat, hole))) {
+                return { county, city };
+            }
+        }
+    }
+    return { county: null, city: null };
+}
+
+function anchorSegmentKm(index) {
+    if (index === 0) return 0;
+    const previous = state.anchorPoints[index - 1];
+    const current = state.anchorPoints[index];
+    return map.distance([previous.lat, previous.lng], [current.lat, current.lng]) / 1000;
+}
+
+function csvCell(value) {
+    const text = String(value ?? '');
+    return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+
+function buildAnchorCsv() {
+    const lines = ['序号,经度,纬度,地名,航程'];
+    state.anchorPoints.forEach((anchor, index) => {
+        lines.push([
+            index + 1,
+            Number(anchor.lng).toFixed(4),
+            Number(anchor.lat).toFixed(4),
+            anchor.place || '',
+            `${anchorSegmentKm(index).toFixed(1)}km`,
+        ].map(csvCell).join(','));
+    });
+    return `${lines.join('\r\n')}\r\n`;
+}
+
+function exportAnchorCsv() {
+    const blob = new Blob(['\ufeff', buildAnchorCsv()], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `anchor_points_${new Date().toISOString().replace(/[:.]/g, '-')}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
 }
 
 function undoAnchorPoint() {
@@ -4174,11 +4370,24 @@ function bindEvents() {
         });
     }
     if (elements.fixedOverlayEnabled) {
-        state.fixedOverlayEnabled = elements.fixedOverlayEnabled.checked;
         elements.fixedOverlayEnabled.addEventListener('change', () => {
             state.fixedOverlayEnabled = elements.fixedOverlayEnabled.checked;
+            state.luodingAirspaceEnabled = elements.fixedOverlayEnabled.checked;
+            syncAirspaceGroupControls();
+            renderImportantPoints();
+            renderLuodingAirspace();
+        });
+        elements.existingAirspaceEnabled.addEventListener('change', () => {
+            state.fixedOverlayEnabled = elements.existingAirspaceEnabled.checked;
+            syncAirspaceGroupControls();
             renderImportantPoints();
         });
+        elements.luodingAirspaceEnabled.addEventListener('change', () => {
+            state.luodingAirspaceEnabled = elements.luodingAirspaceEnabled.checked;
+            syncAirspaceGroupControls();
+            renderLuodingAirspace();
+        });
+        syncAirspaceGroupControls();
     }
     if (elements.temporaryAirspaceLoad && elements.temporaryAirspaceFile) {
         elements.temporaryAirspaceLoad.addEventListener('click', () => {
@@ -4311,6 +4520,9 @@ function bindEvents() {
         elements.anchorExportTxt.addEventListener('click', () => {
             exportAnchorTxt();
         });
+    }
+    if (elements.anchorExportCsv) {
+        elements.anchorExportCsv.addEventListener('click', exportAnchorCsv);
     }
     if (elements.anchorModal) {
         elements.anchorModal.addEventListener('click', (event) => {
@@ -4460,6 +4672,7 @@ async function init() {
     updateBinVisibility();
     await loadMapConfig();
     await loadImportantPoints();
+    await loadStaticMapAssets();
     await loadDataSource();
     await loadStatus();
     await loadHistory();

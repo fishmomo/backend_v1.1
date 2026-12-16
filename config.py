@@ -3,7 +3,27 @@ import os
 import secrets
 from pathlib import Path
 
-# Env-driven overrides (set via .env in deployment)
+def _load_local_env():
+    """Load editable deployment settings without replacing inherited variables."""
+    base_dir = Path(os.environ.get('BY_WEATHER_BASE_DIR', Path(__file__).resolve().parent))
+    env_file = base_dir / '.env'
+    if not env_file.is_file():
+        return
+    for raw in env_file.read_text(encoding='utf-8-sig').splitlines():
+        line = raw.strip()
+        if not line or line.startswith('#') or '=' not in line:
+            continue
+        key, value = line.split('=', 1)
+        key, value = key.strip(), value.strip()
+        if value.startswith(('"', "'")) and value.endswith(value[:1]):
+            value = value[1:-1]
+        if key:
+            os.environ.setdefault(key, value)
+
+
+_load_local_env()
+
+# Env-driven overrides (set via .env in local or deployed runtime)
 #
 # When the service runs via `uvicorn app:app` CLI (systemd mode),
 # uvicorn reads UVICORN_HOST, UVICORN_PORT and FORWARDED_ALLOW_IPS
@@ -19,6 +39,7 @@ _env_data_base = os.getenv('BACKEND_DATA_BASE_DIR')
 _env_date1 = os.getenv('BACKEND_DATE1')
 _env_num = os.getenv('BACKEND_NUM')
 _env_aircraft_model = os.getenv('BACKEND_AIRCRAFT_MODEL')
+_env_mwr_station_id = os.getenv('BACKEND_MWR_STATION_ID')
 _env_fallback = os.getenv('BACKEND_ALLOW_SIMULATED_FALLBACK')
 _env_secret = os.getenv('BACKEND_AUTH_SECRET_KEY')
 _env_auth_users_json = os.getenv('BACKEND_AUTH_USERS_JSON')
@@ -35,15 +56,16 @@ SOURCE_MWR_FILE = Path('G:/WR_YMWR/B11/20260303/Z_UPAR_I_59134_20260303000000_P_
 SIM_OUTPUT_DIR = Path('simulated_data')
 
 # Business data paths
-DATE1 = _env_date1 or "2026-04-23"
+DATE1 = _env_date1 or "2026-12-15"
 DATE2 = DATE1.replace('-', '')
-NUM = int(_env_num) if _env_num else 2
-AIRCRAFT_MODEL = (_env_aircraft_model or 'B11').strip().upper()
+NUM = int(_env_num) if _env_num else 1
+AIRCRAFT_MODEL = (_env_aircraft_model or 'D109').strip().upper()
+MWR_STATION_ID = (_env_mwr_station_id or '59754').strip()
 
 if _env_data_base:
     DATA_BASE_DIR = Path(_env_data_base)
 else:
-    DATA_BASE_DIR = Path(f'G:/{AIRCRAFT_MODEL}')
+    DATA_BASE_DIR = Path(r'\\10.100.0.131\PlaneG\D109')
 
 def build_data_source_paths(date1: str, num: int, aircraft_model: str = AIRCRAFT_MODEL):
     date2 = date1.replace('-', '')
@@ -59,7 +81,7 @@ def build_data_source_paths(date1: str, num: int, aircraft_model: str = AIRCRAFT
         'track_file': model_base_dir / f'{date1}_{num}' / f'{date2}_{num}_{model}.csv',
         'scdp_file': model_base_dir / f'{date1}_{num}' / 'WR_SCDP' / f'SCDP_{model}_{date2}.csv',
         'icfp_file': model_base_dir / f'{date1}_{num}' / 'WR_ICFP' / f'ICFP_{date2}_{num}_{model}.csv',
-        'mwr_file': model_base_dir / f'{date1}_{num}' / 'WR_YMWR' / f'Z_UPAR_I_59134_{date2}000000_P_YMWR_TK001_CP_D.TXT',
+        'mwr_file': model_base_dir / f'{date1}_{num}' / 'WR_YMWR' / f'Z_UPAR_I_{MWR_STATION_ID}_{date2}000000_P_YMWR_TK001_CP_D.TXT',
     }
 
 _DEFAULT_SOURCE_PATHS = build_data_source_paths(DATE1, NUM, AIRCRAFT_MODEL)
