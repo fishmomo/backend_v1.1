@@ -13,6 +13,8 @@ const MAP_MINI_VIEWPORT_MARGIN = 16;
 const RAINVIEWER_API_REFRESH_MS = 10 * 60 * 1000;
 const HIMAWARI_API_REFRESH_MS = 10 * 60 * 1000;
 const LOCAL_RADAR_API_REFRESH_MS = 20 * 1000;
+const MWR_HISTORY_REFRESH_MS = 15 * 1000;
+const MWR_OBSERVATION_GAP_MS = 4 * 60 * 1000;
 const LEAFLET_TILE_SIZE = 256;
 const REPLAY_MAP_RENDER_INTERVAL_MS = 1000;
 const REPLAY_CHART_RENDER_INTERVAL_MS = 1200;
@@ -54,7 +56,7 @@ const TEMPORARY_AIRSPACE_SAMPLE = {
         },
     ],
 };
-const FRONTEND_BUILD = '2026-12-16-preset-track-import';
+const FRONTEND_BUILD = '2026-12-17-mwr-cadence-anchor-font';
 const AREA_BOUNDARY_WARNING_DEG = 0.02;
 const EARTH_RADIUS_KM = 6371.0088;
 const MAX_AZIMUTH_SECTOR_COUNT = 72;
@@ -146,6 +148,9 @@ console.info('[frontend build]', FRONTEND_BUILD);
 const state = {
     currentUser: null,
     frames: [],
+    mwrObservations: [],
+    mwrHistoryAvailable: false,
+    mwrHistoryRequestId: 0,
     pendingFrames: [],
     trackOverview: { total: 0, rendered: 0, points: [] },
     maxHistorySeconds: 0,
@@ -211,6 +216,7 @@ const state = {
     anchorPoints: [],
     nextAnchorId: 1,
     anchorSizePx: 28,
+    anchorFontSizePx: 12,
     anchorAltitudeM: 197.0,
     anchorSymbol: '0',
     areaBoundaryEnabled: false,
@@ -294,6 +300,7 @@ const elements = {
     anchorImportStatus: document.getElementById('anchor-import-status'),
     anchorClear: document.getElementById('anchor-clear'),
     anchorSize: document.getElementById('anchor-size'),
+    anchorFontSize: document.getElementById('anchor-font-size'),
     anchorAltitude: document.getElementById('anchor-altitude'),
     anchorSymbol: document.getElementById('anchor-symbol'),
     anchorModal: document.getElementById('anchor-modal'),
@@ -2366,9 +2373,10 @@ function updateAnchorStatus() {
 
 function createAnchorIcon(anchor) {
     const size = Math.max(16, Math.min(60, Number(state.anchorSizePx) || 28));
+    const fontSize = Math.max(8, Math.min(24, Number(state.anchorFontSizePx) || 12));
     return L.divIcon({
         className: 'anchor-point-icon-wrapper',
-        html: `<span class="anchor-point-marker" style="--anchor-size:${size}px;">${escapeHtml(anchor.name)}</span>`,
+        html: `<span class="anchor-point-marker" style="--anchor-size:${size}px;--anchor-font-size:${fontSize}px;">${escapeHtml(anchor.name)}</span>`,
         iconSize: [size + 2, size + 2],
         iconAnchor: [(size + 2) / 2, (size + 2) / 2],
     });
@@ -3851,6 +3859,76 @@ function renderLineChart(chart, title, frames, seriesDefs, selectedFrame) {
     });
 }
 
+function localObservationMillis(value) {
+    const match = String(value || '').match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})$/);
+    if (!match) return NaN;
+    const [year, month, day, hour, minute, second] = match.slice(1).map(Number);
+    return Date.UTC(year, month - 1, day, hour, minute, second);
+}
+
+function buildMwrObservationRows(observations, startTime, endTime) {
+    if (!startTime || !endTime) return [];
+    const rows = [];
+    let previousTime = null;
+    observations.forEach((observation) => {
+        if (observation.time < startTime || observation.time > endTime) return;
+        const time = localObservationMillis(observation.time);
+        if (!Number.isFinite(time)) return;
+        if (previousTime !== null && time - previousTime > MWR_OBSERVATION_GAP_MS) {
+            rows.push({ time: previousTime + (time - previousTime) / 2, data: null });
+        }
+        rows.push({ time, data: observation });
+        previousTime = time;
+    });
+    return rows;
+}
+
+function renderMwrObservationChart(rows, selectedFrame) {
+    const seriesDefs = [
+        { name: MWR_SCALAR_LABELS.sur_tem, getValue: (item) => item.sur_tem },
+        { name: MWR_SCALAR_LABELS.sur_hum, getValue: (item) => item.sur_hum },
+        { name: MWR_SCALAR_LABELS.cloud_base_m, getValue: (item) => item.cloud_base_km == null ? null : item.cloud_base_km * 1000 },
+        { name: MWR_SCALAR_LABELS.vint_mm, getValue: (item) => item.vint_mm },
+        { name: MWR_SCALAR_LABELS.lqint_mm, getValue: (item) => item.lqint_mm },
+    ];
+    const selectedTime = selectedFrame ? localObservationMillis(selectedFrame.time) : NaN;
+    charts.mwrScalar.setOption({
+        animation: false,
+        title: { show: false },
+        tooltip: {
+            trigger: 'axis',
+            formatter: (items) => {
+                if (!items.length) return '';
+                const time = new Date(items[0].value[0]).toISOString().slice(0, 19).replace('T', ' ');
+                const values = items.filter((item) => item.value[1] != null)
+                    .map((item) => `${item.marker}${item.seriesName}: ${item.value[1]}`);
+                return [time, ...values].join('<br>');
+            },
+        },
+        legend: { top: 4, right: 8 },
+        grid: { left: 56, right: 28, top: 44, bottom: 48 },
+        xAxis: {
+            type: 'time',
+            axisLabel: { rotate: 35, formatter: (value) => new Date(value).toISOString().slice(11, 16) },
+        },
+        yAxis: { type: 'value', scale: true },
+        series: seriesDefs.map((item) => ({
+            name: item.name,
+            type: 'line',
+            showSymbol: true,
+            symbolSize: 6,
+            smooth: false,
+            connectNulls: false,
+            markLine: Number.isFinite(selectedTime) ? {
+                symbol: 'none',
+                lineStyle: { color: '#ef4444', width: 1.5 },
+                data: [{ xAxis: selectedTime }],
+            } : undefined,
+            data: rows.map((row) => [row.time, row.data ? item.getValue(row.data) : null]),
+        })),
+    }, true);
+}
+
 function renderBarChart(chart, title, values, prefix, options = {}) {
     const normalizedValues = Array.isArray(values)
         ? (prefix === 'Bin ' ? values.slice(0, MAX_BIN_DISPLAY_COUNT) : values)
@@ -3953,14 +4031,20 @@ function updateIcfpCharts(selectedFrame, displayFrames) {
 }
 
 function updateMwrScalarChart(selectedFrame, displayFrames) {
-    const frames = buildSeriesFrames('mwr', displayFrames);
-    renderLineChart(charts.mwrScalar, '', frames, [
-        { name: MWR_SCALAR_LABELS.sur_tem, getValue: (frame) => frame.mwr.data.sur_tem },
-        { name: MWR_SCALAR_LABELS.sur_hum, getValue: (frame) => frame.mwr.data.sur_hum },
-        { name: MWR_SCALAR_LABELS.cloud_base_m, getValue: (frame) => frame.mwr.data.cloud_base_km == null ? null : frame.mwr.data.cloud_base_km * 1000 },
-        { name: MWR_SCALAR_LABELS.vint_mm, getValue: (frame) => frame.mwr.data.vint_mm },
-        { name: MWR_SCALAR_LABELS.lqint_mm, getValue: (frame) => frame.mwr.data.lqint_mm },
-    ], selectedFrame);
+    if (state.mwrHistoryAvailable) {
+        const startTime = displayFrames[0]?.time;
+        const endTime = displayFrames[displayFrames.length - 1]?.time;
+        renderMwrObservationChart(buildMwrObservationRows(state.mwrObservations, startTime, endTime), selectedFrame);
+    } else {
+        const frames = buildSeriesFrames('mwr', displayFrames);
+        renderLineChart(charts.mwrScalar, '', frames, [
+            { name: MWR_SCALAR_LABELS.sur_tem, getValue: (frame) => frame.mwr.data.sur_tem },
+            { name: MWR_SCALAR_LABELS.sur_hum, getValue: (frame) => frame.mwr.data.sur_hum },
+            { name: MWR_SCALAR_LABELS.cloud_base_m, getValue: (frame) => frame.mwr.data.cloud_base_km == null ? null : frame.mwr.data.cloud_base_km * 1000 },
+            { name: MWR_SCALAR_LABELS.vint_mm, getValue: (frame) => frame.mwr.data.vint_mm },
+            { name: MWR_SCALAR_LABELS.lqint_mm, getValue: (frame) => frame.mwr.data.lqint_mm },
+        ], selectedFrame);
+    }
     const activeFrame = selectedFrame && selectedFrame.mwr && selectedFrame.mwr.status !== 'missing'
         ? selectedFrame
         : latestNonMissingFrame('mwr');
@@ -4137,6 +4221,9 @@ function applyDataSourceToInputs(data) {
 function clearLoadedRuntimeData() {
     stopReplay();
     state.frames = [];
+    state.mwrObservations = [];
+    state.mwrHistoryAvailable = false;
+    state.mwrHistoryRequestId += 1;
     state.pendingFrames = [];
     state.trackOverview = { total: 0, rendered: 0, points: [] };
     state.selectedFrameTime = null;
@@ -4180,6 +4267,7 @@ async function applyDataSource() {
     await loadStatus();
     await loadMapConfig();
     await loadHistory();
+    await loadMwrObservations();
 }
 
 function updateBinVisibility() {
@@ -4336,6 +4424,23 @@ async function loadHistory() {
     const latest = latestFrame();
     state.selectedFrameTime = latest ? latest.time : null;
     renderAll();
+}
+
+async function loadMwrObservations() {
+    if (!hasPermission('view_mwr_data')) return;
+    const requestId = ++state.mwrHistoryRequestId;
+    try {
+        const response = await fetch('/api/mwr/history', { cache: 'no-store' });
+        if (!response.ok) throw new Error(`mwr history status ${response.status}`);
+        const observations = await response.json();
+        if (requestId !== state.mwrHistoryRequestId) return;
+        state.mwrObservations = Array.isArray(observations)
+            ? observations.sort((a, b) => a.time.localeCompare(b.time)) : [];
+        state.mwrHistoryAvailable = true;
+        requestRender();
+    } catch (error) {
+        console.warn('[mwr-history] refresh failed:', error);
+    }
 }
 
 async function loadTrackOverview() {
@@ -4625,6 +4730,13 @@ function bindEvents() {
             drawAnchorPoints();
         });
     }
+    if (elements.anchorFontSize) {
+        elements.anchorFontSize.addEventListener('input', () => {
+            const value = Number(elements.anchorFontSize.value);
+            state.anchorFontSizePx = Number.isFinite(value) ? Math.max(8, Math.min(24, value)) : 12;
+            drawAnchorPoints();
+        });
+    }
     if (elements.anchorAltitude) {
         elements.anchorAltitude.addEventListener('input', () => {
             state.anchorAltitudeM = currentAnchorAltitude();
@@ -4816,11 +4928,13 @@ async function init() {
     await loadDataSource();
     await loadStatus();
     await loadHistory();
+    await loadMwrObservations();
     setMode('live');
     openWebSocket();
     setInterval(() => refreshHimawariLayer(false), HIMAWARI_API_REFRESH_MS);
     setInterval(() => refreshRadarLayer(false), RAINVIEWER_API_REFRESH_MS);
     setInterval(() => refreshLocalRadarLayer(false), LOCAL_RADAR_API_REFRESH_MS);
+    setInterval(loadMwrObservations, MWR_HISTORY_REFRESH_MS);
     setTimeout(() => {
         resizeCharts();
         updateMapMiniMode();

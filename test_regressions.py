@@ -1,6 +1,8 @@
 """Run with python -B -m unittest -v test_regressions (HTTP tests need httpx)."""
 import asyncio
 import base64
+from dataclasses import replace
+from datetime import datetime, timedelta
 import hashlib
 import hmac
 import json
@@ -10,6 +12,7 @@ import runpy
 import tempfile
 import time
 import unittest
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from fastapi.testclient import TestClient
@@ -18,6 +21,8 @@ import app
 import auth
 import config
 import readers
+from aligner import align_one_time
+from models import TrackRecord
 from store import InMemoryStore
 
 
@@ -84,6 +89,26 @@ class AuthRegressionTests(unittest.TestCase):
             self.assertEqual(client.get('/api/local-radar/latest').status_code, 403)
             self.users.clear()
             self.assertEqual(client.get('/api/me').status_code, 401)
+
+    def test_mwr_history_is_sorted_and_permission_checked(self):
+        source_store = InMemoryStore()
+        for minute in (4, 0, 2):
+            timestamp = datetime(2026, 4, 23, 10, minute)
+            source_store.mwr_store[timestamp] = SimpleNamespace(
+                sur_tem=minute, sur_hum=90, cloud_base_km=1,
+                vint_mm=2, lqint_mm=0.1,
+            )
+        with patch('app.poll_all_sources', new=AsyncMock(return_value={})), \
+                patch.object(app, 'store', source_store), TestClient(app.app) as client:
+            self.assertEqual(client.get('/api/mwr/history').status_code, 401)
+            self.assertEqual(client.post('/api/login', json={
+                'username': 'test', 'password': 'test-password'}).status_code, 200)
+            rows = client.get('/api/mwr/history').json()
+            self.assertEqual([row['time'] for row in rows], [
+                '2026-04-23T10:00:00', '2026-04-23T10:02:00', '2026-04-23T10:04:00',
+            ])
+            self.users[0]['role'] = 'lite'
+            self.assertEqual(client.get('/api/mwr/history').status_code, 403)
 
 
 class PipelineRegressionTests(unittest.TestCase):
@@ -174,6 +199,22 @@ class PipelineRegressionTests(unittest.TestCase):
         self.assertEqual([frame.mwr.status for frame in frames], ['ok', 'stale_hold', 'missing'])
         self.assertEqual(frames[1].mwr.age_sec, 5)
         self.assertFalse(self.store.mwr_pending)
+
+    def test_mwr_alignment_uses_latest_observation_when_records_arrive_out_of_order(self):
+        self.append('mwr', [self.mwr_row(kind) for kind in (11, 12, 13, 14)])
+        self.cycle()
+        original = self.store.mwr_store[datetime.fromisoformat(self.time)]
+        earliest = original.time
+        middle = earliest + timedelta(minutes=2)
+        latest = earliest + timedelta(minutes=4)
+        self.store.mwr_store.clear()
+        for timestamp in (latest, earliest, middle):
+            self.store.put_mwr(replace(original, time=timestamp))
+        track_time = middle + timedelta(seconds=5)
+        self.store.put_track(TrackRecord(track_time, 110, 30, 1000), arrival_at=track_time)
+        frame = align_one_time(track_time, self.store)
+        self.assertEqual(frame.mwr.source_time, middle.isoformat())
+        self.assertEqual(frame.mwr.age_sec, 5)
 
     def test_scdp_late_arrival_updates_same_second_only(self):
         self.append('track', ['0,0,20260423,10:00:01,110,30,1000,0,0,0,0,0,0,20,90,0'])

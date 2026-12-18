@@ -99,14 +99,13 @@ def align_one_time(t, store, mwr_hold_sec: int = 15, icfp_lookback_sec: int = IC
     mwr_source_time = None
     age_sec = None
 
-    for mt in reversed(list(store.mwr_store.keys())):
-        if mt <= t:
-            diff = int((t - mt).total_seconds())
-            if diff <= mwr_hold_sec:
-                mwr_record = store.mwr_store[mt]
-                mwr_source_time = mt.isoformat()
-                age_sec = diff
-            break
+    mt = max((source_time for source_time in store.mwr_store if source_time <= t), default=None)
+    if mt is not None:
+        diff = int((t - mt).total_seconds())
+        if diff <= mwr_hold_sec:
+            mwr_record = store.mwr_store[mt]
+            mwr_source_time = mt.isoformat()
+            age_sec = diff
 
     frame = AlignedFrame(
         time=t,

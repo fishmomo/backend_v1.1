@@ -1010,7 +1010,7 @@ body::before {
     background: rgba(24, 211, 158, 0.92);
     color: #062018;
     box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.28), 0 0 14px rgba(24, 211, 158, 0.48);
-    font-size: clamp(10px, calc(var(--anchor-size, 28px) * 0.38), 16px);
+    font-size: var(--anchor-font-size, 12px);
     font-weight: 700;
     line-height: 1;
 }

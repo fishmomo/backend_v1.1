@@ -105,6 +105,10 @@ manager = ConnectionManager()
 
 权限语义同 `/api/latest`，历史帧会按当前账号角色逐帧过滤。
 
+### GET `/api/mwr/history`
+
+按观测时间顺序返回当前数据源已读取的 MWR 标量记录（时间、机表温湿度、云底高度、积分水汽、积分液态水）。该序列直接来自 MWR 文件，不依赖 Track 时刻或 15 秒对齐保持窗口，供右侧 MWR 时间序列绘图；仅具备 `view_mwr_data` 权限的账号可访问。
+
 ### GET `/api/map-config`
 
 返回地图与气象图层配置：

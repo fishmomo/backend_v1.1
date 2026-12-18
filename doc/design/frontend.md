@@ -142,6 +142,8 @@ Leaflet 地图包含：
 | MWR profiles | 温度、水汽密度、湿度、液态水廓线 |
 | MWR saturated zone | `mwr.data.saturated_zone.zone_codes` 和区间信息 |
 
+MWR 标量时间序列改用 `/api/mwr/history` 的原始观测时刻，15 秒刷新一次；每个观测周期绘制一个点，间隔不超过 4 分钟的相邻点连线，超过 4 分钟的真实缺口断线。其余 Track 对齐图表和 MWR 廓线仍使用对齐帧。锚点的圆圈大小与“编号字号”分别控制，字号默认 12 px，可在 8–24 px 范围内调整并立即更新已有点。
+
 ## 状态语义
 
 前端必须尊重后端模块状态：

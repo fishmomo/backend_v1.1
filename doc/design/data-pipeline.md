@@ -119,6 +119,8 @@ MWR 保留高度层由 `MWR_LEVELS_M` 控制，当前为 0-1000 m。
 | ICFP | 查找 `t` 之前最近记录，年龄不超过 `ICFP_LOOKBACK_SEC`。 | 无有效记录时 `status = "missing"`。 |
 | MWR | 查找 `t` 之前最近记录，年龄不超过 `MWR_HOLD_SEC`。 | 无有效记录时 `status = "missing"`。 |
 
+MWR 对齐查找按观测时间选取最近的过去记录，不依赖文件中廓线组完成后的插入顺序。`MWR_HOLD_SEC = 15` 仅决定 Track 对齐帧是否可保持旧观测；MWR 标量时间序列单独从 `/api/mwr/history` 使用原始观测时刻，不受此窗口截断。
+
 MWR 状态：
 
 - `ok`：源记录完整且与 Track 同时刻。

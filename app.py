@@ -659,7 +659,7 @@ def status(request: Request):
     latest_mwr_arrival_at = None
     latest_mwr_arrival_lag_sec = None
     if store.mwr_store:
-        latest_mwr_time = next(reversed(store.mwr_store.keys()))
+        latest_mwr_time = max(store.mwr_store)
         latest_mwr_arrival_at = store.mwr_arrival_at.get(latest_mwr_time)
         if latest_mwr_arrival_at is not None:
             latest_mwr_arrival_lag_sec = int((latest_mwr_arrival_at - latest_mwr_time).total_seconds())
@@ -705,6 +705,24 @@ def history(request: Request, seconds: int = 300):
             start = latest_item.time - timedelta(seconds=max(1, int(seconds)))
             items = [item for item in values if item.time >= start]
     return [_frame_for_user(item.to_dict(), user) for item in items]
+
+
+@app.get('/api/mwr/history')
+def mwr_history(request: Request):
+    user = _require_user(request)
+    if not has_permission(user, 'view_mwr_data'):
+        raise HTTPException(status_code=403, detail='permission denied')
+    return [
+        {
+            'time': timestamp.isoformat(),
+            'sur_tem': record.sur_tem,
+            'sur_hum': record.sur_hum,
+            'cloud_base_km': record.cloud_base_km,
+            'vint_mm': record.vint_mm,
+            'lqint_mm': record.lqint_mm,
+        }
+        for timestamp, record in sorted(store.mwr_store.items())
+    ]
 
 
 @app.get('/api/history-range')
