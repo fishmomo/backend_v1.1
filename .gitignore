@@ -295,6 +295,19 @@ $RECYCLE.BIN/
 # ignore data directory
 data/
 
+# Build artifacts
+dist/*.tar.gz
+
+# Runtime
+logs/
+auth_users.json
+commit_text.md
+
 # ignore .pyc
 __pycache__/
 *.pyc
+
+# pic
+*.png
+*.jpg
+

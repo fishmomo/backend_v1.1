@@ -1,0 +1,15 @@
+name: byw_py314
+channels:
+  - defaults
+dependencies:
+  - python=3.14
+  - pip
+  - setuptools
+  - fastapi
+  - uvicorn
+  - requests
+  - numpy
+  - matplotlib
+  - scipy
+  - pandas
+  - xarray
